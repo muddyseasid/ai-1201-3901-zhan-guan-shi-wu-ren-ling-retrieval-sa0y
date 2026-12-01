@@ -53,3 +53,50 @@ class TestOperations(Base):
     def test_declared_operation_coexists_with_empty_policy(self):
         self.assertIsNotNone(validate({}))
         self.assertIsNotNone(validate(self.snapshot.policy))
+
+
+class TestHandoverGuard(Base):
+    def setUp(self):
+        super().setUp()
+        self.publish()
+        self.snapshot = self.desk.catalog.read()
+        self.base = self.snapshot.rows['first']
+
+    def check(self, attributes, facets):
+        row = self.base | {'attributes': attributes}
+        query = replace(Request.parse(QUERY), facets=facets)
+        return assess(self.snapshot, query, [Candidate('first', row, 1)], Cohort())
+
+    def test_unresolved_warning_blocks_regardless_of_facets(self):
+        notice = [{'at': 11800, 'type': 'custody_warning'}]
+        accepted, filtered = self.check(self.base['attributes'] | {'notifications': notice}, {})
+        self.assertEqual(accepted, [])
+        self.assertEqual(filtered, {'HANDOVER_WARNING_UNRESOLVED': 1})
+
+    def test_cleared_warning_releases_item(self):
+        notices = [{'at': 11800, 'type': 'custody_warning'},
+                   {'at': 11950, 'type': 'warning_cleared'}]
+        accepted, filtered = self.check(self.base['attributes'] | {'notifications': notices}, {})
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(filtered, {})
+
+    def test_warning_after_request_time_is_invisible(self):
+        notice = [{'at': 12001, 'type': 'custody_warning'}]
+        accepted, filtered = self.check(self.base['attributes'] | {'notifications': notice}, {})
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(filtered, {})
+
+    def test_loss_outside_handover_window_is_blocked(self):
+        custody = {'found': 11400, 'counter_opens': 11700}
+        attributes = self.base['attributes'] | {'custody': custody}
+        _, late = self.check(attributes, {'lost_at': str(11400 + 1800 + 1)})
+        self.assertEqual(late, {'CUSTODY_INTERVAL_CONFLICT': 1})
+        accepted, _ = self.check(attributes, {'lost_at': '11280'})
+        self.assertEqual(len(accepted), 1)
+
+    def test_loss_reported_long_after_counter_intake_is_blocked(self):
+        # The desk cannot have received the item before it ever surfaced.
+        custody = {'found': 200000, 'counter_opens': 200100}
+        attributes = self.base['attributes'] | {'custody': custody}
+        _, delayed = self.check(attributes, {'lost_at': '11280'})
+        self.assertEqual(delayed, {'CUSTODY_INTERVAL_CONFLICT': 1})

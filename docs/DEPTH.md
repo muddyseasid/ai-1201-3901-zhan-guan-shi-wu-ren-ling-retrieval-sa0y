@@ -27,5 +27,9 @@
 | TRAP-45 | 混合全角与表情的别名仍能回切原文 | `src/hallclaim/alias_editor/service.py` | `tests/test_alias_editor.py::TestRetrieval::test_rewrite_offsets` |
 | TRAP-53 | 加入其他候选不改变已存在候选的信号 | `src/hallclaim/proof_strength/service.py` | `tests/test_proof_strength.py::TestSignal::test_candidate_invariance_in_mixed_batch` |
 | TRAP-54 | 修改字典后下游不复用上一份索引 | `src/hallclaim/alias_editor/service.py` | `tests/test_alias_editor.py::TestRetrieval::test_upstream_dictionary_replacement` |
+| TRAP-61 | 高证明分的空壳卡反超刻字吻合但外观描述缺项的真失物 | `src/hallclaim/claim_choices/confidence_band.py` | `tests/test_claim_choices.py::TestAppearanceRanking::test_missing_appearance_never_outranks_matching_marks` |
+| TRAP-62 | 外观多处相悖的候选仍进入自动建议 | `src/hallclaim/claim_choices/confidence_band.py` | `tests/test_claim_choices.py::TestAppearanceRanking::test_multiple_contradictions_rank_behind_full_match_and_skip_suggestion` |
+| TRAP-63 | 缺项被误当冲突，记忆模糊的失主被挡在召回外 | `src/hallclaim/claim_choices/confidence_band.py` | `tests/test_claim_choices.py::TestAppearanceRanking::test_owner_confusing_one_colour_is_not_treated_as_contradiction` |
+| TRAP-64 | 未解除警示或超遗失时段上限的条目未被拦下 | `src/hallclaim/claim_protocol/claim_protocol_rules.py` | `tests/test_claim_protocol.py::TestHandoverGuard` |
 
-发布安装同一个版本的索引、信号、限制与排序策略。服务以一次读取获得内容和实时限制，每张回执记录使用的版本与激活代际。
+发布安装同一个版本的索引、信号、限制与排序策略。服务以一次读取获得内容和实时限制，每张回执记录使用的版本与激活代际。外观一致性按证据分层：有吻合项且非刻字矛盾者优先，无任何可比外观描述者（空壳或缺项卡）次之，多处相悖或刻字矛盾者最后；缺项不计为冲突，也不降低召回。含此类相悖候选时该次响应转人工，不得标为自动建议。

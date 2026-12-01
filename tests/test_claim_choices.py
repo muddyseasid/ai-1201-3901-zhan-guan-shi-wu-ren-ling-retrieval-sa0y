@@ -53,3 +53,64 @@ class TestSelection(Base):
         result = self.select([replace(self.hit,relevance=.09)])
         self.assertEqual(result['decision'],'INSUFFICIENT_CONFIDENCE')
         self.assertFalse(result['items'])
+
+
+def appearance_check(agreeing=(), conflicting=()):
+    return {'type':'operator_check','verification':'marks_compared',
+            'agreeing_fields':list(agreeing),'conflicting_fields':list(conflicting)}
+
+
+class TestAppearanceRanking(Base):
+    def setUp(self):
+        super().setUp()
+        self.publish()
+        self.snapshot = self.desk.catalog.read()
+        self.request = Request.parse(QUERY)
+        self.row = record(SAMPLE)
+
+    def hit(self, key, signal=1.0, evidence=()):
+        row = self.row | {'key':key, 'attributes': {**self.row['attributes'], 'entity':'entity-'+key}}
+        return Candidate(key, row, 1.0, tuple(evidence), signal=signal)
+
+    def select(self, hits):
+        return choose_with_metrics(self.snapshot, self.request, Cohort(), hits)
+
+    def test_missing_appearance_never_outranks_matching_marks(self):
+        # A high-proof shell card has no comparable appearance; a fully matching
+        # card with weaker proof must still lead.
+        shell = self.hit('shell', signal=1.0)
+        real = self.hit('real', signal=.55,
+                        evidence=(appearance_check(['engraving','colour','material']),))
+        result = self.select([shell, real])
+        self.assertEqual([item['key'] for item in result['items']], ['real', 'shell'])
+        self.assertEqual(result['decision'], 'SUGGESTED')
+        self.assertEqual(result['items'][0]['appearance_tier'], 0)
+        self.assertEqual(result['items'][1]['appearance_tier'], 1)
+
+    def test_multiple_contradictions_rank_behind_full_match_and_skip_suggestion(self):
+        liar = self.hit('liar', signal=1.0,
+                        evidence=(appearance_check(['engraving'], ['colour','material']),))
+        decoy = self.hit('decoy', signal=.99,
+                         evidence=(appearance_check(['engraving','colour','material']),))
+        result = self.select([liar, decoy])
+        keys = [item['key'] for item in result['items']]
+        self.assertEqual(keys, ['decoy', 'liar'])
+        self.assertEqual(result['items'][1]['verification_code'], 'CONFLICTING_APPEARANCE')
+        self.assertNotEqual(result['decision'], 'SUGGESTED')
+        self.assertGreaterEqual(result['verification']['conflicting_appearance'], 1)
+
+    def test_owner_confusing_one_colour_is_not_treated_as_contradiction(self):
+        # Owners routinely mix up colour or fabric; a single non-identifying
+        # mismatch must not demote the card.
+        matched = self.hit('matched', signal=.6,
+                           evidence=(appearance_check(['engraving','material'], ['colour']),))
+        result = self.select([matched])
+        self.assertEqual(result['items'][0]['appearance_tier'], 0)
+        self.assertEqual(result['decision'], 'SUGGESTED')
+
+    def test_engraving_contradiction_is_never_suggested(self):
+        wrong = self.hit('wrong', signal=1.0,
+                         evidence=(appearance_check(['colour','material'], ['engraving']),))
+        result = self.select([wrong])
+        self.assertEqual(result['items'][0]['verification_code'], 'CONFLICTING_APPEARANCE')
+        self.assertEqual(result['decision'], 'NEEDS_REVIEW')
